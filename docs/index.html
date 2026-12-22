@@ -2082,6 +2082,7 @@
     async function activateHeatCrimeTab() {
       document.getElementById("sidebarTitle").textContent = "Heat and crime";
       document.getElementById("sidebarDescription").textContent = "Click any hexagon to see its temperature and 2025 incident counts.";
+      mapSubtitle.textContent = "Darkest purple: top third for both heat and reported crime.";
       hideAllLegends();
       hideAllMapContainers();
       heatCrimeTabContainer.style.display = "block";
