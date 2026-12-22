@@ -1,0 +1,7 @@
+{
+  "temp_min_f": 80.8,
+  "temp_max_f": 116.4,
+  "source": "landsat_st_b10",
+  "units": "deg_F",
+  "note": "Range of hex mean surface temperature. LC08_L2SP_014032_20250704_02_T1, 2025-07-04."
+}

@@ -11,15 +11,17 @@
 #    counts to districts and PSAs
 # 5. Export GeoJSON + CSV for an interactive web dashboard (district + PSA)
 # 6. Create supporting static figures for the report
-# 7. Build building centroids with nearby 2024 crime counts from
+# 7. Build building centroids with nearby crime counts from
 #    Philadelphia building footprints
 # ================================================
 
 import os
+import shutil
 import re
 import json
 import math
 import zipfile
+import urllib.parse
 import urllib.request
 import geopandas as gpd
 import pandas as pd
@@ -37,8 +39,8 @@ except Exception:
     _HAS_RASTERIO = False
 
 # Planetary Computer STAC client for fetching real Landsat surface
-# temperature scenes. If unavailable, the heat step falls back to the
-# direct USGS URL attempt and then to the proxy surface.
+# temperature scenes. If unavailable, the heat step stops with
+# an error, because temperatures are never estimated.
 try:
     from pystac_client import Client as _PCClient  # noqa: F401
     import planetary_computer as _PC  # noqa: F401
@@ -50,17 +52,29 @@ except Exception:
 # ------------------------------------------------
 # USER SETTINGS
 # ------------------------------------------------
-WORKING_DIR = r"C:\Users\tuj97893\Desktop\geospatial_final\final"
+# To update the project, change these two lines and run the script again.
+CRIME_YEAR = 2025
+LANDSAT_SCENE = "LC08_L2SP_014032_20250704_02_T1"
+
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORKING_DIR = os.environ.get("PROJECT_BUILD_DIR", os.path.join(REPO_DIR, "build"))   # downloads and intermediate files
 
 DATA_URLS = {
     "police_stations": "https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services/PPD_Districts_HQ/FeatureServer/0/query?outFields=*&where=1%3D1&f=geojson",
     "police_districts": "https://hub.arcgis.com/api/v3/datasets/62ec63afb8824a15953399b1fa819df2_0/downloads/data?format=shp&spatialRefId=3857&where=1%3D1",
     "census_tracts": "https://hub.arcgis.com/api/v3/datasets/20332a074f0446b3b3190ba9d68b863e_0/downloads/data?format=shp&spatialRefId=3857&where=1%3D1",
     "police_psa": "https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services/Boundaries_PSA/FeatureServer/0/query?outFields=*&where=1%3D1&f=geojson",
-    "building_footprints": "https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services/LI_BUILDING_FOOTPRINTS/FeatureServer/0/query?outFields=*&where=1%3D1&returnGeometry=true&f=geojson",
     "complaints": "https://phl.carto.com/api/v2/sql?q=SELECT+*+FROM+ppd_complaints&filename=ppd_complaints&format=csv&skipfields=cartodb_id,the_geom,the_geom_webmercator",
     "complaint_demographics": "https://phl.carto.com/api/v2/sql?q=SELECT+*+FROM+ppd_complainant_demographics&filename=ppd_complainant_demographics&format=csv&skipfields=cartodb_id,the_geom,the_geom_webmercator",
-    "crime_incidents": "https://phl.carto.com/api/v2/sql?q=SELECT+*+FROM+incidents_part1_part2&filename=incidents_part1_part2&format=csv&skipfields=cartodb_id,the_geom,the_geom_webmercator"
+    "crime_incidents": (
+        "https://phl.carto.com/api/v2/sql?filename=incidents_part1_part2&format=csv&q="
+        + urllib.parse.quote_plus(
+            "SELECT objectid, dispatch_date, hour, text_general_code, point_x, point_y "
+            "FROM incidents_part1_part2 "
+            f"WHERE dispatch_date >= '{CRIME_YEAR}-01-01' "
+            f"AND dispatch_date <= '{CRIME_YEAR}-12-31'"
+        )
+    ),
 }
 
 OUTPUT_DIR = "output"
@@ -200,6 +214,12 @@ def spatial_analysis(districts_shp, tracts_shp):
 
     districts = gpd.read_file(districts_shp)
     tracts = gpd.read_file(tracts_shp)
+
+    # The city's file holds one row per tract per census year. Keep only the
+    # newest census, otherwise the population is counted twice.
+    if "year" in tracts.columns:
+        tracts = tracts[tracts["year"] == tracts["year"].max()].copy()
+        print(f"Using {int(tracts['year'].max())} census population: {len(tracts)} tracts")
 
     tracts = tracts.to_crs(districts.crs)
 
@@ -366,7 +386,7 @@ def calculate_complaint_rates(districts, complaints_csv, demographics_csv, pop_m
         complaints_full["district_occurrence"].isin(valid_districts)
     ].copy()
 
-    print(f"Processed valid complaints: {len(complaints_full):,}")
+    print(f"Processed valid complaints: {complaints_full['complaint_id'].nunique():,}")
 
     total_pop_candidates = [col for col, label in pop_mapping.items() if label == "Total"]
     if len(total_pop_candidates) == 0:
@@ -395,21 +415,23 @@ def calculate_complaint_rates(districts, complaints_csv, demographics_csv, pop_m
             complaints_full["district_occurrence"] == dist_id
         ].copy()
 
-        row["total_complaints"] = len(dist_complaints)
+        # A complaint can have several complainants, so count each complaint_id once.
+        n_complaints = dist_complaints["complaint_id"].nunique()
+        row["total_complaints"] = n_complaints
 
         dist_data = districts[districts["dist_numc"] == dist_id]
         total_pop = dist_data[total_pop_col].values[0] if len(dist_data) > 0 else 0
 
         row["total_population"] = round(float(total_pop), 0)
         row["overall_rate_per_1000"] = round(
-            (len(dist_complaints) / total_pop * 1000) if total_pop > 0 else np.nan, 2
+            (n_complaints / total_pop * 1000) if total_pop > 0 else np.nan, 2
         )
 
         for race_label, pop_col in rate_groups.items():
             race_complaints = dist_complaints[
                 dist_complaints["complainant_race_clean"] == race_label
             ]
-            count = len(race_complaints)
+            count = race_complaints["complaint_id"].nunique()
             pop = dist_data[pop_col].values[0] if len(dist_data) > 0 and pop_col in dist_data.columns else 0
             rate = (count / pop * 1000) if pop > 0 else np.nan
 
@@ -418,17 +440,15 @@ def calculate_complaint_rates(districts, complaints_csv, demographics_csv, pop_m
             row[f"{race_label}_rate_per_1000"] = round(rate, 2) if pd.notnull(rate) else np.nan
 
         for extra_group in ["Other", "Unknown"]:
-            extra_count = len(
-                dist_complaints[dist_complaints["complainant_race_clean"] == extra_group]
-            )
+            extra_count = dist_complaints.loc[
+                dist_complaints["complainant_race_clean"] == extra_group, "complaint_id"
+            ].nunique()
             row[f"{extra_group}_complaints"] = extra_count
 
         for ctype in all_complaint_types:
-            type_count = len(
-                dist_complaints[
-                    dist_complaints["general_cap_classification"] == ctype
-                ]
-            )
+            type_count = dist_complaints.loc[
+                dist_complaints["general_cap_classification"] == ctype, "complaint_id"
+            ].nunique()
             safe_name = (
                 str(ctype)
                 .replace(" ", "_")
@@ -508,7 +528,7 @@ def calculate_complaint_rates(districts, complaints_csv, demographics_csv, pop_m
 def build_crime_geodataframe(crime_csv):
     """
     Builds a crime GeoDataFrame from incident CSV using lon/lat or xy fields.
-    Filters to 2024 incidents only.
+    Filters to CRIME_YEAR only.
     """
     print("\nSTEP 4: LOAD CRIME INCIDENTS")
 
@@ -520,8 +540,8 @@ def build_crime_geodataframe(crime_csv):
     if date_col is not None:
         crime[date_col] = pd.to_datetime(crime[date_col], errors="coerce")
         before = len(crime)
-        crime = crime[crime[date_col].dt.year == 2024].copy()
-        print(f"Filtered to 2024 incidents: {len(crime):,} of {before:,} rows")
+        crime = crime[crime[date_col].dt.year == CRIME_YEAR].copy()
+        print(f"Filtered to {CRIME_YEAR} incidents: {len(crime):,} of {before:,} rows")
 
     lon_col = find_column(cols, ["lng", "lon", "longitude", "point_x"])
     lat_col = find_column(cols, ["lat", "latitude", "point_y"])
@@ -542,7 +562,7 @@ def build_crime_geodataframe(crime_csv):
         crs="EPSG:4326"
     )
 
-    print(f"Crime incidents with valid coordinates (2024 only if date field found): {len(crime_gdf):,}")
+    print(f"Crime incidents with valid coordinates ({CRIME_YEAR}): {len(crime_gdf):,}")
     return crime_gdf
 
 
@@ -678,14 +698,14 @@ def export_building_footprints_for_web(buildings_geojson_path):
 
 
 # ------------------------------------------------
-# FUNCTION 7C: Build building centroids with nearby 2024 crime counts
+# FUNCTION 7C: Build building centroids with nearby crime counts
 # ------------------------------------------------
 def build_building_centroids_with_crime(crime_gdf, buildings_geojson_path, radius_m=100):
     """
-    Creates building centroid points with 2024 crime counts within radius_m meters.
-    Saves result to web/building_centroids_2024_crime.geojson.
+    Creates building centroid points with crime counts within radius_m meters.
+    Saves result to web/building_centroids_<year>_crime.geojson.
     """
-    print("\nSTEP 5C: BUILD BUILDING CENTROIDS WITH 2024 CRIME COUNTS")
+    print("\nSTEP 5C: BUILD BUILDING CENTROIDS WITH CRIME COUNTS")
 
     buildings = gpd.read_file(buildings_geojson_path)
 
@@ -716,20 +736,20 @@ def build_building_centroids_with_crime(crime_gdf, buildings_geojson_path, radiu
     crime_counts = (
         joined.groupby("building_id")
         .size()
-        .reset_index(name="crime_2024_nearby")
+        .reset_index(name="crime_nearby")
     )
 
     centroids = centroids.merge(crime_counts, on="building_id", how="left")
-    centroids["crime_2024_nearby"] = centroids["crime_2024_nearby"].fillna(0).astype(int)
+    centroids["crime_nearby"] = centroids["crime_nearby"].fillna(0).astype(int)
 
     centroids_wgs84 = centroids.to_crs("EPSG:4326")
     centroids_wgs84["lon"] = centroids_wgs84.geometry.x
     centroids_wgs84["lat"] = centroids_wgs84.geometry.y
 
-    keep_cols = ["building_id", "crime_2024_nearby", "lon", "lat", "geometry"]
+    keep_cols = ["building_id", "crime_nearby", "lon", "lat", "geometry"]
     centroids_wgs84 = centroids_wgs84[keep_cols]
 
-    out_path = os.path.join(WEB_DIR, "building_centroids_2024_crime.geojson")
+    out_path = os.path.join(WEB_DIR, f"building_centroids_{CRIME_YEAR}_crime.geojson")
     centroids_wgs84.to_file(out_path, driver="GeoJSON")
 
     print(f"Saved building centroid GeoJSON: {out_path}")
@@ -980,15 +1000,15 @@ def generate_supporting_maps(districts_dashboard_gdf, psa_dashboard_gdf):
 
 
 # ------------------------------------------------
-# FUNCTION: Export thinned 2024 crime points for the web overlay
+# FUNCTION: Export thinned crime points for the web overlay
 # ------------------------------------------------
 def export_crime_points_for_web(crime_gdf, max_points_per_category=12000):
     """
-    Writes three thinned 2024 incident point files for the web overlay,
+    Writes three thinned incident point files for the web overlay,
     split by the crime_category_simple field set in process_crime_data:
-        web/crime_points_violent_2024.geojson
-        web/crime_points_nonviolent_2024.geojson
-        web/crime_points_2024.geojson           (combined, kept for backwards compat)
+        web/crime_points_violent_<year>.geojson
+        web/crime_points_nonviolent_<year>.geojson
+        web/crime_points_<year>.geojson           (combined, kept for backwards compat)
 
     Each file keeps lon/lat plus a small set of useful fields if present
     (offense category, simplified violent/nonviolent label, dispatch hour).
@@ -1029,7 +1049,9 @@ def export_crime_points_for_web(crime_gdf, max_points_per_category=12000):
 
     date_col = find_column(list(gdf.columns),
                            ["dispatch_date_time", "dispatch_date", "occur_date", "date"])
-    if date_col is not None:
+    if "hour" in gdf.columns:            # local hour, supplied by the city
+        keep_cols.append("hour")
+    elif date_col is not None:
         gdf[date_col] = pd.to_datetime(gdf[date_col], errors="coerce")
         gdf["hour"] = gdf[date_col].dt.hour
         keep_cols.append("hour")
@@ -1062,10 +1084,10 @@ def export_crime_points_for_web(crime_gdf, max_points_per_category=12000):
     nonviolent_gdf = gdf[gdf["category"] == "Nonviolent"].copy()
 
     paths["violent"] = _write_subset(
-        violent_gdf, "Violent:", "crime_points_violent_2024.geojson"
+        violent_gdf, "Violent:", f"crime_points_violent_{CRIME_YEAR}.geojson"
     )
     paths["nonviolent"] = _write_subset(
-        nonviolent_gdf, "Nonviolent:", "crime_points_nonviolent_2024.geojson"
+        nonviolent_gdf, "Nonviolent:", f"crime_points_nonviolent_{CRIME_YEAR}.geojson"
     )
 
     # Combined file (capped at 2x the per-category limit) for any consumer
@@ -1074,7 +1096,7 @@ def export_crime_points_for_web(crime_gdf, max_points_per_category=12000):
     combined_gdf = gpd.GeoDataFrame(combined, geometry="geometry", crs=gdf.crs)
     paths["combined"] = _write_subset(
         combined_gdf, "Combined:",
-        "crime_points_2024.geojson"
+        f"crime_points_{CRIME_YEAR}.geojson"
     )
 
     return paths
@@ -1263,252 +1285,63 @@ def export_police_stations_for_web(stations_url=None, districts_gdf=None):
 # ------------------------------------------------
 # FUNCTION: Build a heat-index raster for the web
 # ------------------------------------------------
-def build_heat_index_raster_for_web(districts_gdf, crime_gdf, grid_size=200):
+def load_landsat_surface_temperature(scene_id):
     """
-    Builds a Philadelphia heat-index surface and writes:
-      - web/heat_index.png       (RGBA color-ramped raster)
-      - web/heat_index_bounds.json  (bbox + min/max temp metadata)
+    Reads Landsat Collection 2 Level-2 surface temperature (ST_B10) over
+    Philadelphia from Microsoft Planetary Computer at its native 30 m.
 
-    Strategy: try a real Landsat 8/9 LST tile first via rasterio (if
-    rasterio is installed and the COG endpoint is reachable). If that
-    fails, fall back to a deterministic proxy heat surface built from
-    a smoothed kernel of crime density + a north-south thermal gradient.
-    The proxy is clearly labeled as proxy in the bounds JSON so the
-    HTML can show that note in the legend.
+    Cloud, cirrus and cloud-shadow pixels are removed using QA_PIXEL.
+    Returns (temperature in deg F, transform, crs, scene date).
+    Any failure raises an error. Temperatures are never estimated.
     """
-    print("\nSTEP: BUILD HEAT INDEX RASTER FOR WEB")
+    print("\nSTEP: LOAD LANDSAT SURFACE TEMPERATURE")
+    if not (_HAS_RASTERIO and _HAS_PC):
+        raise RuntimeError("Install rasterio, pystac-client and planetary-computer first.")
+    from rasterio.warp import transform_bounds
+    from rasterio.windows import from_bounds
 
-    # Philly bounding box (lon/lat).
-    minx, miny, maxx, maxy = -75.280, 39.870, -74.955, 40.140
-
-    temp_grid = None
-    source = "proxy"
-    note = ("Proxy heat surface: smoothed kernel of 2024 incident density "
-            "plus a north-south gradient. Replace with real LST when available.")
-
-    # ---- Attempt 1: Microsoft Planetary Computer STAC search for Landsat LST ----
-    # Searches the landsat-c2-l2 collection for low-cloud summer scenes
-    # over Philadelphia and pulls the lwir11 (ST_B10) band of the best match.
-    if _HAS_RASTERIO and _HAS_PC:
-        try:
-            print("  Searching Planetary Computer for Landsat surface temperature scenes...")
-            catalog = _PCClient.open(
-                "https://planetarycomputer.microsoft.com/api/stac/v1",
-                modifier=_PC.sign_inplace,
-            )
-
-            # Try summer 2024 first, then fall back to summer 2023, then 2022.
-            search_seasons = [
-                ("2024-06-01", "2024-09-15", "summer 2024"),
-                ("2023-06-01", "2023-09-15", "summer 2023"),
-                ("2022-06-01", "2022-09-15", "summer 2022"),
-            ]
-
-            chosen_item = None
-            chosen_label = None
-            for start, end, label in search_seasons:
-                search = catalog.search(
-                    collections=["landsat-c2-l2"],
-                    bbox=[minx, miny, maxx, maxy],
-                    datetime=f"{start}/{end}",
-                    query={
-                        "eo:cloud_cover": {"lt": 25},
-                        "platform": {"in": ["landsat-8", "landsat-9"]},
-                    },
-                    max_items=20,
-                )
-                items = list(search.items())
-                if items:
-                    # Pick the lowest-cloud-cover scene.
-                    items.sort(key=lambda it: it.properties.get("eo:cloud_cover", 100))
-                    chosen_item = items[0]
-                    chosen_label = label
-                    print(f"  Found {len(items)} {label} scene(s); using {chosen_item.id} "
-                          f"({chosen_item.properties.get('eo:cloud_cover', 'NA')}% cloud cover)")
-                    break
-                else:
-                    print(f"  No matching {label} scenes; trying older season...")
-
-            if chosen_item is not None and "lwir11" in chosen_item.assets:
-                lwir_href = chosen_item.assets["lwir11"].href
-                with rasterio.open(lwir_href) as src:
-                    dst_height = grid_size
-                    dst_width = grid_size
-                    dst_transform = rasterio.transform.from_bounds(
-                        minx, miny, maxx, maxy, dst_width, dst_height
-                    )
-                    dst_array = np.zeros((dst_height, dst_width), dtype=np.float32)
-                    reproject(
-                        source=rasterio.band(src, 1),
-                        destination=dst_array,
-                        src_transform=src.transform,
-                        src_crs=src.crs,
-                        dst_transform=dst_transform,
-                        dst_crs="EPSG:4326",
-                        resampling=Resampling.bilinear,
-                        src_nodata=0,
-                        dst_nodata=0,
-                    )
-                    # Landsat Collection-2 Level-2 ST_B10 scaling:
-                    # temp_K = DN * 0.00341802 + 149.0
-                    valid = dst_array > 0
-                    if valid.sum() > (0.05 * dst_array.size):
-                        kelvin = dst_array * 0.00341802 + 149.0
-                        celsius = kelvin - 273.15
-                        fahrenheit = celsius * 9.0 / 5.0 + 32.0
-                        bg = float(np.nanmean(fahrenheit[valid]))
-                        fahrenheit[~valid] = bg
-                        temp_grid = fahrenheit
-                        source = "landsat_st_b10"
-                        note = (f"Surface temperature from Landsat Collection 2 ST_B10 "
-                                f"({chosen_label} scene {chosen_item.id}, "
-                                f"{chosen_item.properties.get('eo:cloud_cover', 'NA')}% cloud cover), "
-                                f"fetched via Microsoft Planetary Computer. Units: deg F.")
-                        print(f"  Decoded LST: {valid.sum()} valid pixels, "
-                              f"range {fahrenheit[valid].min():.1f}-{fahrenheit[valid].max():.1f} F")
-            else:
-                print("  No usable Landsat scene found in any season window.")
-
-        except Exception as e:
-            print(f"  Planetary Computer fetch failed ({e}); will use proxy.")
-    else:
-        if not _HAS_PC:
-            print("  pystac-client / planetary-computer not installed; "
-                  "install with: pip install pystac-client planetary-computer")
-        if not _HAS_RASTERIO:
-            print("  rasterio not installed; skipping real LST fetch.")
-
-    # ---- Fallback: proxy heat surface ----
-    if temp_grid is None:
-        print("  Building proxy heat surface from crime density + gradient.")
-        gx = np.linspace(minx, maxx, grid_size)
-        gy = np.linspace(miny, maxy, grid_size)
-        XX, YY = np.meshgrid(gx, gy)
-
-        # North-south gradient (south is hotter in Philly UHI patterns).
-        gradient = (maxy - YY) / (maxy - miny)  # 0 at north, 1 at south
-
-        # Crime density kernel as a stand-in for activity-driven heat.
-        density = np.zeros_like(XX, dtype=np.float32)
-        if crime_gdf is not None and len(crime_gdf) > 0:
-            cg = crime_gdf
-            if cg.crs is None:
-                cg = cg.set_crs("EPSG:4326")
-            elif str(cg.crs).lower() not in ("epsg:4326", "wgs84"):
-                cg = cg.to_crs("EPSG:4326")
-            xs = cg.geometry.x.values
-            ys = cg.geometry.y.values
-            mask = (xs >= minx) & (xs <= maxx) & (ys >= miny) & (ys <= maxy)
-            xs = xs[mask]
-            ys = ys[mask]
-            if len(xs) > 50000:
-                idx = np.random.RandomState(42).choice(len(xs), 50000, replace=False)
-                xs = xs[idx]; ys = ys[idx]
-            # 2D histogram on the grid, then a fast box-blur.
-            H, _, _ = np.histogram2d(
-                ys, xs, bins=[grid_size, grid_size],
-                range=[[miny, maxy], [minx, maxx]]
-            )
-            # Simple separable smoothing (5x5 mean) to fake a Gaussian.
-            for _ in range(3):
-                H = (H +
-                     np.roll(H, 1, axis=0) + np.roll(H, -1, axis=0) +
-                     np.roll(H, 1, axis=1) + np.roll(H, -1, axis=1)) / 5.0
-            if H.max() > 0:
-                density = H / H.max()
-
-        # Combine: base 78F, +12F from gradient, +10F from density.
-        temp_grid = 78.0 + 12.0 * gradient.astype(np.float32) + 10.0 * density.astype(np.float32)
-
-    # Mask to Philly boundary so we don't paint heat over rivers/NJ.
-    if districts_gdf is not None and len(districts_gdf) > 0:
-        try:
-            from rasterio.features import geometry_mask  # type: ignore
-            d = districts_gdf.copy()
-            if d.crs is None:
-                d = d.set_crs("EPSG:3857")
-            d_wgs = d.to_crs("EPSG:4326")
-            transform = rasterio.transform.from_bounds(
-                minx, miny, maxx, maxy, temp_grid.shape[1], temp_grid.shape[0]
-            )
-            mask = geometry_mask(
-                [g.__geo_interface__ for g in d_wgs.geometry if g is not None],
-                out_shape=temp_grid.shape,
-                transform=transform,
-                invert=True,
-            )
-        except Exception:
-            mask = np.ones_like(temp_grid, dtype=bool)
-    else:
-        mask = np.ones_like(temp_grid, dtype=bool)
-
-    # Build RGBA image with a yellow->orange->red ramp + transparent outside.
-    valid_temps = temp_grid[mask]
-    if valid_temps.size == 0:
-        valid_temps = temp_grid.flatten()
-    vmin = float(np.percentile(valid_temps, 2))
-    vmax = float(np.percentile(valid_temps, 98))
-    if vmax - vmin < 1e-3:
-        vmax = vmin + 1.0
-    norm = (np.clip(temp_grid, vmin, vmax) - vmin) / (vmax - vmin)
-
-    # Custom 5-stop ramp: cool yellow -> orange -> red -> deep red.
-    ramp = mcolors.LinearSegmentedColormap.from_list(
-        "heat_ramp",
-        ["#fff7bc", "#fed976", "#fd8d3c", "#e31a1c", "#800026"],
+    catalog = _PCClient.open(
+        "https://planetarycomputer.microsoft.com/api/stac/v1",
+        modifier=_PC.sign_inplace,
     )
-    rgba = ramp(norm)  # shape (H, W, 4), float in [0,1]
-    rgba[..., 3] = np.where(mask, 0.75, 0.0)
-    rgba_uint8 = (rgba * 255).astype(np.uint8)
+    item = catalog.get_collection("landsat-c2-l2").get_item(scene_id)
+    if item is None:
+        raise RuntimeError(f"Landsat scene {scene_id} was not found.")
 
-    # Save PNG with matplotlib (no extra deps).
-    out_png = os.path.join(WEB_DIR, "heat_index.png")
-    fig = plt.figure(figsize=(rgba_uint8.shape[1] / 100.0, rgba_uint8.shape[0] / 100.0), dpi=100)
-    ax = fig.add_axes([0, 0, 1, 1])
-    ax.set_axis_off()
-    # Flip vertically so the PNG north-up matches Leaflet bounds expectation.
-    ax.imshow(np.flipud(rgba_uint8), interpolation="nearest")
-    fig.savefig(out_png, dpi=100, transparent=True)
-    plt.close(fig)
+    bands = {}
+    for band in ("lwir11", "qa_pixel"):
+        with rasterio.open(item.assets[band].href) as src:
+            box = transform_bounds("EPSG:4326", src.crs, -75.29, 39.86, -74.945, 40.15)
+            window = from_bounds(*box, transform=src.transform).round_offsets().round_lengths()
+            bands[band] = src.read(1, window=window)
+            transform, crs = src.window_transform(window), src.crs
 
-    bounds_meta = {
-        "bounds": [[miny, minx], [maxy, maxx]],  # Leaflet [[south,west],[north,east]]
-        "bbox_lonlat": [minx, miny, maxx, maxy],
-        "temp_min_f": round(vmin, 2),
-        "temp_max_f": round(vmax, 2),
-        "grid_size": int(temp_grid.shape[0]),
-        "source": source,
-        "units": "deg_F",
-        "note": note,
-    }
-    out_json = os.path.join(WEB_DIR, "heat_index_bounds.json")
-    with open(out_json, "w") as f:
-        json.dump(bounds_meta, f, indent=2)
-
-    print(f"  Saved {out_png}")
-    print(f"  Saved {out_json}")
-    print(f"  Source: {source}, range {vmin:.1f}-{vmax:.1f} deg F")
-    return temp_grid, (minx, miny, maxx, maxy), source
+    dn, qa = bands["lwir11"], bands["qa_pixel"]
+    clear = (dn > 0) & ((qa & 0b11110) == 0)     # dilated cloud, cirrus, cloud, shadow
+    temp_f = np.where(clear, (dn * 0.00341802 + 149.0 - 273.15) * 9 / 5 + 32, np.nan)
+    print(f"  {scene_id}: {clear.mean():.1%} clear pixels in the city window")
+    return temp_f, transform, crs, item.datetime.date().isoformat()
 
 
 # ------------------------------------------------
 # FUNCTION: Build Heat-Vulnerability x Crime hex grid for the web
 # ------------------------------------------------
 def build_heat_crime_hex_grid_for_web(
-    temp_grid,
-    bbox,
-    heat_source,
+    temp_f,
+    temp_transform,
+    temp_crs,
+    scene_date,
     crime_gdf,
     districts_gdf,
     hex_size_m=500,
 ):
     """
     Builds a flat-top hex grid covering Philly, then for each hex computes:
-      - mean Landsat surface temperature (from temp_grid),
+      - mean Landsat surface temperature (all clear 30 m pixels inside the hex),
       - a Heat-Vulnerability Index (0-100) = percentile rank of mean temp
         across all Philly-overlapping hexes (so 0 = coolest in Philly,
         100 = hottest — a relative urban-heat-exposure score, not raw F),
-      - violent / nonviolent / total 2024 crime counts,
+      - violent / nonviolent / total crime counts for CRIME_YEAR,
       - a crime-density score (total per sq km),
       - heat tier (0/1/2 = low/mid/high) by HVI tercile,
       - crime tier (0/1/2) by total-crime-density tercile,
@@ -1520,11 +1353,7 @@ def build_heat_crime_hex_grid_for_web(
     """
     print("\nSTEP: BUILD HEAT-VULNERABILITY x CRIME HEX GRID")
 
-    if temp_grid is None or bbox is None:
-        print("  No heat surface available; skipping hex grid build.")
-        return None
-
-    minx, miny, maxx, maxy = bbox
+    minx, miny, maxx, maxy = -75.280, 39.870, -74.955, 40.140
 
     # ---- 1. Build flat-top hex grid in EPSG:3857 (meters) ----
     # Using shapely + a simple offset lattice. Flat-top hex with circumradius R:
@@ -1581,26 +1410,24 @@ def build_heat_crime_hex_grid_for_web(
         print("  No hexes after clipping; aborting.")
         return None
 
-    # ---- 3. Mean surface temperature per hex from the temp_grid ----
-    grid_h, grid_w = temp_grid.shape
-    centroids = hex_gdf_wgs.geometry.centroid
-    mean_temps = np.full(len(hex_gdf_wgs), np.nan, dtype=np.float32)
-    for i, c in enumerate(centroids):
-        lon, lat = c.x, c.y
-        if lon < minx or lon > maxx or lat < miny or lat > maxy:
-            continue
-        # Image is north-up: row 0 = north (maxy)
-        fx = (lon - minx) / (maxx - minx)
-        fy = (maxy - lat) / (maxy - miny)
-        # Sample a small 5x5 window centered on the centroid pixel
-        px = int(round(fx * (grid_w - 1)))
-        py = int(round(fy * (grid_h - 1)))
-        x0 = max(0, px - 2); x1 = min(grid_w, px + 3)
-        y0 = max(0, py - 2); y1 = min(grid_h, py + 3)
-        window = temp_grid[y0:y1, x0:x1]
-        if window.size > 0:
-            mean_temps[i] = float(np.nanmean(window))
-    hex_gdf_wgs["mean_temp_f"] = mean_temps
+    # ---- 3. Mean surface temperature of the clear pixels inside each hex ----
+    from rasterio.features import rasterize
+    hex_utm = hex_gdf_wgs.to_crs(temp_crs)
+    zones = rasterize(
+        ((g, i + 1) for i, g in enumerate(hex_utm.geometry)),
+        out_shape=temp_f.shape, transform=temp_transform, fill=0, dtype="int32",
+    )
+    ok = (zones > 0) & np.isfinite(temp_f)
+    n = len(hex_gdf_wgs) + 1
+    pixels = np.bincount(zones[ok], minlength=n)[1:]
+    inside = np.bincount(zones[zones > 0], minlength=n)[1:]
+    sums = np.bincount(zones[ok], weights=temp_f[ok], minlength=n)[1:]
+    mean_temps = np.where(pixels > 0, sums / np.maximum(pixels, 1), np.nan).astype(np.float32)
+    clear_share = pixels / inside
+    if np.isnan(mean_temps).any():
+        raise RuntimeError("Some hexes have no clear Landsat pixels. Choose a clearer scene.")
+    print(f"  Lowest share of clear pixels in any hex: {clear_share.min():.0%}")
+    hex_gdf_wgs["mean_temp_f"] = mean_temps.round(3)
 
     # ---- 4. Heat Vulnerability Index = percentile rank within Philly hexes ----
     valid_mask = ~np.isnan(mean_temps)
@@ -1717,7 +1544,10 @@ def build_heat_crime_hex_grid_for_web(
     meta = {
         "hex_count": int(len(hex_gdf_wgs)),
         "hex_size_m": float(hex_size_m),
-        "heat_source": heat_source,
+        "heat_source": "landsat_st_b10",
+        "heat_scene": LANDSAT_SCENE,
+        "heat_date": scene_date,
+        "crime_year": CRIME_YEAR,
         "heat_tier_cuts_hvi": list(hex_gdf_wgs.attrs.get("heat_tier_cuts", (33.3, 66.7))),
         "crime_tier_cuts_total": list(total_cuts),
         "crime_tier_cuts_violent": list(violent_cuts),
@@ -1726,7 +1556,7 @@ def build_heat_crime_hex_grid_for_web(
         "nonviolent_total": int(hex_gdf_wgs["nonviolent_count"].sum()),
         "note": (
             "Heat-Vulnerability Index (0-100) = percentile rank of mean Landsat "
-            "surface temperature across Philly hexes. 0 = coolest area in Philly, "
+            "surface temperature (clear 30 m pixels) across Philly hexes. 0 = coolest area in Philly, "
             "100 = hottest. Bivariate class = heat_tier*3 + crime_tier (0-8)."
         ),
     }
@@ -1734,9 +1564,35 @@ def build_heat_crime_hex_grid_for_web(
     with open(meta_path, "w") as f:
         json.dump(meta, f, indent=2)
 
+    bounds_path = os.path.join(WEB_DIR, "heat_index_bounds.json")
+    with open(bounds_path, "w") as f:
+        json.dump({
+            "temp_min_f": round(float(mean_temps.min()), 1),
+            "temp_max_f": round(float(mean_temps.max()), 1),
+            "source": "landsat_st_b10", "units": "deg_F",
+            "note": f"Range of hex mean surface temperature. {LANDSAT_SCENE}, {scene_date}.",
+        }, f, indent=2)
+
     print(f"  Saved {out_path}")
     print(f"  Saved {meta_path}")
+    print(f"  Saved {bounds_path}")
     return out_path
+
+
+# ------------------------------------------------
+# Copy finished files to data/ (notebook) and docs/ (live map)
+# ------------------------------------------------
+def publish_outputs():
+    shared = [
+        "heat_crime_hexes.geojson", "heat_crime_hexes_meta.json", "heat_index_bounds.json",
+        "data_summary.json", "districts_results.geojson", "psa_results.geojson",
+        "police_stations.geojson",
+    ]
+    points = [f"crime_points_{x}{CRIME_YEAR}.geojson" for x in ("", "violent_", "nonviolent_")]
+    for name in shared + points:
+        shutil.copy(os.path.join(WEB_DIR, name), os.path.join(REPO_DIR, "data", name))
+    for name in shared:
+        shutil.copy(os.path.join(WEB_DIR, name), os.path.join(REPO_DIR, "docs", name))
 
 
 # ------------------------------------------------
@@ -1790,15 +1646,12 @@ def main():
         data_files.get("police_stations"),
         districts_gdf=districts_with_pop
     )
-    heat_temp_grid, heat_bbox, heat_source = build_heat_index_raster_for_web(
-        districts_with_pop,
-        crime_gdf,
-        grid_size=200
-    )
+    temp_f, temp_transform, temp_crs, scene_date = load_landsat_surface_temperature(LANDSAT_SCENE)
     build_heat_crime_hex_grid_for_web(
-        temp_grid=heat_temp_grid,
-        bbox=heat_bbox,
-        heat_source=heat_source,
+        temp_f=temp_f,
+        temp_transform=temp_transform,
+        temp_crs=temp_crs,
+        scene_date=scene_date,
         crime_gdf=crime_gdf,
         districts_gdf=districts_with_pop,
         hex_size_m=500,
@@ -1861,15 +1714,26 @@ def main():
 
     generate_supporting_maps(districts_dashboard_gdf, psa_with_complaints)
 
+    dates = pd.to_datetime(complaints_full["date_received"], errors="coerce", utc=True)
+    with open(os.path.join(WEB_DIR, "data_summary.json"), "w") as f:
+        json.dump({
+            "complaints": int(complaints_full["complaint_id"].nunique()),
+            "complaints_first": dates.min().date().isoformat(),
+            "complaints_last": dates.max().date().isoformat(),
+            "crime_year": CRIME_YEAR,
+            "incidents_reported": len(pd.read_csv(data_files["crime_incidents"], usecols=["objectid"])),
+            "incidents_with_coordinates": len(crime_gdf),
+        }, f, indent=2)
+    publish_outputs()
+
     print("\n" + "=" * 70)
     print("ANALYSIS COMPLETE")
     print("=" * 70)
     print("Main web files created:")
     print("  web/districts_results.geojson")
     print("  web/psa_results.geojson")
-    print("  web/crime_points_2024.geojson")
+    print(f"  web/crime_points_{CRIME_YEAR}.geojson")
     print("  web/police_stations.geojson")
-    print("  web/heat_index.png")
     print("  web/heat_index_bounds.json")
     print("  web/heat_crime_hexes.geojson")
     print("  web/heat_crime_hexes_meta.json")

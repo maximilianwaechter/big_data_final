@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Philadelphia Police Complaint and Crime Analysis</title>
+  <title>Heat and Crime in Philadelphia</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -709,19 +709,19 @@
       padding: 0 0 14px 16px;
     }
     .bivariate-legend-compact .bivariate-grid {
-      grid-template-columns: repeat(3, 16px);
-      grid-template-rows: repeat(3, 16px);
+      grid-template-columns: repeat(3, 24px);
+      grid-template-rows: repeat(3, 24px);
     }
     .bivariate-legend-compact .bivariate-grid .cell {
-      width: 16px; height: 16px;
+      width: 24px; height: 24px;
     }
     .bivariate-legend-compact .bivariate-axis-x {
       left: 16px;
-      width: calc(3 * 16px + 2px);
+      width: calc(3 * 24px + 2px);
       font-size: 0.6rem;
     }
     .bivariate-legend-compact .bivariate-axis-y {
-      height: calc(3 * 16px + 2px);
+      height: calc(3 * 24px + 2px);
       font-size: 0.6rem;
       width: 12px;
     }
@@ -732,12 +732,6 @@
       max-width: 175px;
       padding: 0.5rem 0.6rem;
       font-size: 0.7rem;
-    }
-    .bivariate-arrow-x::after {
-      content: " \2192";
-    }
-    .bivariate-arrow-y::after {
-      content: " \2192";
     }
 
     /* Police station marker */
@@ -848,17 +842,17 @@
     <header class="topbar">
       <div class="title-wrap">
         <span class="eyebrow">Big Data Final Project</span>
-        <h1>Philadelphia Police Complaint and Crime Analysis</h1>
+        <h1>Heat and Crime in Philadelphia</h1>
         <p class="subtitle">
-          Compare district and PSA metrics side by side, and explore the bivariate Heat × Crime overlay with police station markers across Philadelphia.
+          See where the hottest ground and the most reported crime overlap, then compare police districts side by side.
         </p>
       </div>
     </header>
 
     <section class="controls">
       <div class="tabs" id="tabs">
-        <button class="tab-btn active" data-tab="comparison">Comparison</button>
-        <button class="tab-btn" data-tab="heatcrime">Heat × Crime</button>
+        <button class="tab-btn active" data-tab="heatcrime">Heat × Crime</button>
+        <button class="tab-btn" data-tab="comparison">Police district comparison</button>
       </div>
     </section>
 
@@ -893,7 +887,7 @@
         <div class="map-toolbar">
           <div>
             <h2 id="mapTitle">Comparison</h2>
-            <p id="mapSubtitle">Each map has an independent geography and metric selector.</p>
+            <p id="mapSubtitle">Darkest purple: top third for both heat and reported crime.</p>
           </div>
         </div>
 
@@ -944,7 +938,7 @@
             <div id="heatCrimeMap"></div>
             <div id="heatStatus" class="heat-status">
               <strong>Heat × Crime</strong>
-              Loading 2024 incident points and heat-index surface...
+              Loading 2025 incident points and heat-index surface...
             </div>
             <div id="crimeModeToggle" class="crime-mode-toggle">
               <button type="button" class="mode-btn active" data-mode="total">Combined</button>
@@ -986,9 +980,9 @@
     const HEAT_INDEX_IMAGE_URL = "./heat_index.jpg";
     const HEAT_INDEX_PNG_URL = "./heat_index.png";
     const HEAT_INDEX_BOUNDS_URL = "./heat_index_bounds.json";
-    const CRIME_POINTS_URL = "./crime_points_2024.geojson";
-    const CRIME_POINTS_VIOLENT_URL = "./crime_points_violent_2024.geojson";
-    const CRIME_POINTS_NONVIOLENT_URL = "./crime_points_nonviolent_2024.geojson";
+    const CRIME_POINTS_URL = "./crime_points_2025.geojson";
+    const CRIME_POINTS_VIOLENT_URL = "./crime_points_violent_2025.geojson";
+    const CRIME_POINTS_NONVIOLENT_URL = "./crime_points_nonviolent_2025.geojson";
     const POLICE_STATIONS_URL = "./police_stations.geojson";
 
     // 3x3 bivariate palette: rows = heat tier (0=low, 1=mid, 2=high),
@@ -1563,10 +1557,10 @@
         districtInfo.innerHTML = `
           <div class="compare-shell">
             <div class="compare-note">
-              Each hex (~500&thinsp;m across) is shaded by where it falls in two terciles: a relative
+              Each hex (about 0.4 km&sup2;) is shaded by where it falls in two terciles: a relative
               <strong>Heat Vulnerability Index</strong> (0&ndash;100, percentile rank of mean Landsat surface
               temperature across all Philly hexes &mdash; higher = more concrete / less canopy / hotter)
-              and the <strong>${modeWord.toLowerCase()}</strong> count for 2024. Click any hex to see its raw values.
+              and the <strong>${modeWord.toLowerCase()}</strong> count for 2025. Click any hex to see its raw values.
             </div>
             <div class="compare-table">
               <div class="compare-row header">
@@ -1598,7 +1592,7 @@
       districtInfo.innerHTML = `
         <div class="compare-shell">
           <div class="compare-note">
-            Selected hex (~500&thinsp;m). Heat tier from the Heat Vulnerability Index; crime tier from terciles of
+            Selected hex (about 0.4 km&sup2;). Heat tier from the Heat Vulnerability Index; crime tier from terciles of
             the active crime category. Swatch shows the bivariate cell color used on the map.
           </div>
           <div class="compare-table">
@@ -1624,18 +1618,18 @@
               <div class="compare-cell compare-metric">${modeLabel}</div>
               <div class="compare-cell compare-value left">${formatInteger(modeValue)}</div>
               <div class="compare-cell">${crimeLabel}</div>
-              <div class="compare-cell">2024 incidents</div>
+              <div class="compare-cell">2025 incidents</div>
             </div>
             <div class="compare-row">
               <div class="compare-cell compare-metric">Violent / Nonviolent</div>
               <div class="compare-cell compare-value left">${formatInteger(info.violentCount)} / ${formatInteger(info.nonviolentCount)}</div>
-              <div class="compare-cell">PPD 2024</div>
+              <div class="compare-cell">PPD 2025</div>
               <div class="compare-cell">total ${formatInteger(info.totalCount)}</div>
             </div>
             <div class="compare-row">
               <div class="compare-cell compare-metric">Hex ID</div>
               <div class="compare-cell compare-value left">#${info.hexId}</div>
-              <div class="compare-cell">~500 m across</div>
+              <div class="compare-cell">about 0.4 km²</div>
               <div class="compare-cell">EPSG:4326</div>
             </div>
           </div>
@@ -1646,7 +1640,7 @@
     function buildHeatCrimeLegendHtml() {
       const sourceTag = hexMeta && hexMeta.heat_source === "landsat_st_b10"
         ? '<span class="heat-source-tag real">Landsat 8 Collection 2 Level-2, band ST_B10</span>'
-        : '<span class="heat-source-tag proxy">Landsat 8 Collection 2 Level-2, band ST_B10</span>';
+        : '<span class="heat-source-tag proxy">Estimated heat, not measured</span>';
       const tempRange = heatBoundsMeta
         ? `${Number(heatBoundsMeta.temp_min_f).toFixed(1)}\u2013${Number(heatBoundsMeta.temp_max_f).toFixed(1)} \u00b0F`
         : "loading...";
@@ -1844,7 +1838,7 @@
       sidebarTitle.textContent = "Comparison View";
       sidebarDescription.textContent = "Click one feature on the left map and one feature on the right map to compare all available stats in a side-by-side table.";
       mapTitle.textContent = "Comparison";
-      mapSubtitle.textContent = "Each map has its own geography and metric selectors plus its own legend.";
+      mapSubtitle.textContent = "Complaints cover January 2021 to May 2026. Crime covers 2025. Pick an area type and a measure for each map.";
       activeMetricLabel.textContent = "Comparison";
       featureCount.textContent = `${dataStore[leftGeo].features.length} / ${dataStore[rightGeo].features.length}`;
 
@@ -1860,7 +1854,7 @@
 
     function setHeatStatus(text, sourceTag) {
       const tag = sourceTag
-        ? `<span class="heat-source-tag ${sourceTag === "landsat_st_b10" ? "real" : "proxy"}">Landsat 8 Collection 2 Level-2, band ST_B10</span>`
+        ? `<span class="heat-source-tag ${sourceTag === "landsat_st_b10" ? "real" : "proxy"}">${sourceTag === "landsat_st_b10" ? "Landsat 8 Collection 2 Level-2, band ST_B10" : "Estimated heat, not measured"}</span>`
         : "";
       heatStatus.innerHTML = `<strong>Heat Vulnerability &times; Crime</strong>${text}${tag ? `<br>${tag}` : ""}`;
     }
@@ -1912,9 +1906,9 @@
         const ctT = (p.crime_tier_total | 0);
         const ctV = (p.crime_tier_violent | 0);
         const ctN = (p.crime_tier_nonviolent | 0);
-        if ((p.total_count | 0) > 0) total[ht][ctT] += 1;
-        if ((p.violent_count | 0) > 0) violent[ht][ctV] += 1;
-        if ((p.nonviolent_count | 0) > 0) nonviolent[ht][ctN] += 1;
+        total[ht][ctT] += 1;
+        violent[ht][ctV] += 1;
+        nonviolent[ht][ctN] += 1;
         vTot += (p.violent_count | 0);
         nTot += (p.nonviolent_count | 0);
       }
@@ -2086,11 +2080,13 @@
     }
 
     async function activateHeatCrimeTab() {
+      document.getElementById("sidebarTitle").textContent = "Heat and crime";
+      document.getElementById("sidebarDescription").textContent = "Click any hexagon to see its temperature and 2025 incident counts.";
       hideAllLegends();
       hideAllMapContainers();
       heatCrimeTabContainer.style.display = "block";
       mapTitle.textContent = "Heat Vulnerability \u00d7 Crime";
-      activeMetricLabel.textContent = "~500 m hex grid: Heat Vulnerability Index (Landsat tercile) \u00d7 2024 crime tercile.";
+      activeMetricLabel.textContent = "Hex grid: Heat Vulnerability Index (Landsat tercile) \u00d7 2025 crime tercile.";
       featureCount.textContent = "";
       updateHeatCrimePanel(null);
 
@@ -2210,7 +2206,7 @@
     loadAllData()
       .then(() => {
         refreshComparisonMetricOptions();
-        activateTab("comparison");
+        activateTab("heatcrime");
       })
       .catch(error => {
         districtInfo.innerHTML = `

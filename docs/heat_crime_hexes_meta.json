@@ -1,24 +1,27 @@
 {
   "hex_count": 968,
   "hex_size_m": 500.0,
-  "heat_source": "proxy",
+  "heat_source": "landsat_st_b10",
+  "heat_scene": "LC08_L2SP_014032_20250704_02_T1",
+  "heat_date": "2025-07-04",
+  "crime_year": 2025,
   "heat_tier_cuts_hvi": [
     33.29886245727539,
     66.70114135742188
   ],
   "crime_tier_cuts_total": [
-    46.0,
-    206.0
+    44.0,
+    193.0
   ],
   "crime_tier_cuts_violent": [
     13.0,
-    57.0
+    54.0
   ],
   "crime_tier_cuts_nonviolent": [
-    37.0,
-    151.0
+    33.0,
+    138.0
   ],
-  "violent_total": 41720,
-  "nonviolent_total": 110894,
-  "note": "Heat-Vulnerability Index (0-100) = percentile rank of mean Landsat surface temperature across Philly hexes. 0 = coolest area in Philly, 100 = hottest. Bivariate class = heat_tier*3 + crime_tier (0-8)."
+  "violent_total": 39757,
+  "nonviolent_total": 107707,
+  "note": "Heat-Vulnerability Index (0-100) = percentile rank of mean Landsat surface temperature (clear 30 m pixels) across Philly hexes. 0 = coolest area in Philly, 100 = hottest. Bivariate class = heat_tier*3 + crime_tier (0-8)."
 }

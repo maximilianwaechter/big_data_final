@@ -2,7 +2,7 @@
 
 Final project for Big Data, Spring 2026.
 Bivariate spatial analysis combining Landsat 8 land-surface temperature with
-2024 Philadelphia Police Department incident records on a 500 m hex grid.
+2025 Philadelphia Police Department incident records on a hex grid (about 0.4 km² per hex).
 
 ## Repository contents
 
@@ -12,15 +12,31 @@ Bivariate spatial analysis combining Landsat 8 land-surface temperature with
 | `heat_crime_final_project.pdf`   | PDF export of the executed notebook |
 | `data/`                          | Processed GeoJSON inputs (hexes, crime points, stations, metadata) |
 | `figures/`                       | Static figures exported by the notebook |
-| `web/index.html`                 | Interactive Leaflet map (deployed via GitHub Pages) |
+| `docs/index.html`                | Interactive Leaflet map (deployed via GitHub Pages) |
 | `environment.yml`                | Conda environment spec to reproduce the notebook |
+
+## Main result
+
+The hottest third of Philadelphia had 68% of the mapped 2025 incidents and the coolest third had 5%
+(Spearman ρ = 0.77, 968 hexes). This is an association, not evidence that heat causes crime.
+
+## December 2026 revision
+
+* Crime data updated from 2024 to 2025. Complaint data now runs from January 2021 to May 2026.
+* Heat rebuilt from a real Landsat scene. The first published map used estimated temperatures.
+* City outline corrected in the notebook, PDF and figures. It was upside down before.
+* Population is no longer counted twice (the city file holds both 2010 and 2020), so crime
+  rates per 1,000 residents are about double the earlier ones and complaint rates about 70% higher.
+* A complaint with several complainants is counted once.
+
+These results replace the earlier version.
 
 ## Live interactive map
 
 👉 **<https://maximilianwaechter.github.io/big_data_final/>**  
 
 Two tabs: a bivariate **Heat × Crime** view (red = hot, blue = high-crime, purple = both)
-and a side-by-side **Comparison** view. Click any of the 20 PPD station markers for
+and a side-by-side **Police district comparison**. Click any of the 20 PPD station markers for
 captain, division, address, phone, and email.
 
 ## Reproducing the notebook
@@ -33,10 +49,17 @@ jupyter lab heat_crime_final_project.ipynb
 
 Then **Run all** to regenerate every figure.
 
+## Updating the data
+
+Change `CRIME_YEAR` and `LANDSAT_SCENE` at the top of `src/final.py`, run it, then rerun the notebook.
+The script writes new files to `data/` and `docs/`.
+
 ## Data sources
 
 * **Landsat 8 Collection 2 Level-2, band ST_B10** — Microsoft Planetary Computer
-  (scene `LC08_L2SP_014032_20240903_02_T1`)
-* **2024 PPD incidents** — OpenDataPhilly (`phl.carto.com`)
+  (scene `LC08_L2SP_014032_20250704_02_T1`)
+* **2025 PPD incidents** — OpenDataPhilly (`phl.carto.com`)
+* **Complaints against police, 2021 to May 2026** — OpenDataPhilly (`phl.carto.com`)
+* **2020 census population by tract** — OpenDataPhilly
 * **PPD district stations** — official phillypolice.com pages, geocoded with OpenStreetMap Nominatim
 * **City boundary** — OpenDataPhilly
