@@ -10,18 +10,18 @@
     66.70114135742188
   ],
   "crime_tier_cuts_total": [
-    44.0,
-    193.0
+    170.0,
+    316.0
   ],
   "crime_tier_cuts_violent": [
-    13.0,
-    54.0
+    47.0,
+    98.0
   ],
   "crime_tier_cuts_nonviolent": [
-    33.0,
-    138.0
+    123.0,
+    232.0
   ],
   "violent_total": 39757,
   "nonviolent_total": 107707,
-  "note": "Heat-Vulnerability Index (0-100) = percentile rank of mean Landsat surface temperature (clear 30 m pixels) across Philly hexes. 0 = coolest area in Philly, 100 = hottest. Bivariate class = heat_tier*3 + crime_tier (0-8)."
+  "note": "Heat-Vulnerability Index (0-100) = percentile rank of mean Landsat surface temperature (clear 30 m pixels) across Philly hexes. 0 = coolest area in Philly, 100 = hottest. Heat tiers are thirds of hexes. High crime = busiest hexes holding 50% of incidents; mid = next 30%; low = the rest. Bivariate class = heat_tier*3 + crime_tier (0-8)."
 }

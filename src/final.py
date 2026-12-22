@@ -1344,7 +1344,7 @@ def build_heat_crime_hex_grid_for_web(
       - violent / nonviolent / total crime counts for CRIME_YEAR,
       - a crime-density score (total per sq km),
       - heat tier (0/1/2 = low/mid/high) by HVI tercile,
-      - crime tier (0/1/2) by total-crime-density tercile,
+      - crime tier (0/1/2) by share of incidents (busiest hexes holding 50%, next 30%, rest),
       - separate violent/nonviolent crime tiers for the toggle,
       - a 3x3 bivariate class index = heat_tier*3 + crime_tier (0-8).
 
@@ -1493,28 +1493,26 @@ def build_heat_crime_hex_grid_for_web(
         print(f"  Joined crimes -> hexes: "
               f"violent total={int(v.sum())}, nonviolent total={int(nv.sum())}.")
 
-    # ---- 6. Crime tiers (terciles) for total / violent / nonviolent ----
-    def tercile_tiers(values):
-        v = np.asarray(values, dtype=np.float32)
+    # ---- 6. Crime tiers by share of incidents, for total / violent / nonviolent ----
+    # Crime is concentrated in a small share of places, so the tiers follow the incidents:
+    #   high = the busiest hexes that together hold half of all incidents,
+    #   mid  = the next busiest, up to 80%,
+    #   low  = every other hex, including those with no incidents.
+    def crime_share_tiers(values, high_share=0.50, mid_share=0.80):
+        v = np.asarray(values, dtype=np.int64)
         if v.size == 0 or v.max() == 0:
-            return np.zeros_like(v, dtype=np.int8), (0.0, 0.0)
-        # Use only nonzero hexes for cuts so we don't waste a tier on "no crime"
-        nz = v[v > 0]
-        if nz.size < 3:
-            return np.where(v > 0, 2, 0).astype(np.int8), (0.5, 0.5)
-        sorted_nz = np.sort(nz)
-        n = sorted_nz.size
-        c1 = sorted_nz[n // 3]
-        c2 = sorted_nz[(2 * n) // 3]
-        tiers = np.zeros_like(v, dtype=np.int8)
-        tiers[(v > 0) & (v < c1)] = 0
-        tiers[(v >= c1) & (v < c2)] = 1
-        tiers[v >= c2] = 2
-        return tiers, (float(c1), float(c2))
+            return np.zeros(v.shape, dtype=np.int8), (0.0, 0.0)
+        busiest_first = np.sort(v)[::-1]
+        running = np.cumsum(busiest_first)
+        high_cut = busiest_first[np.searchsorted(running, high_share * running[-1])]
+        mid_cut = busiest_first[np.searchsorted(running, mid_share * running[-1])]
+        # Hexes tied with a cutoff go in the higher tier
+        tiers = (v >= mid_cut).astype(np.int8) + (v >= high_cut).astype(np.int8)
+        return tiers, (float(mid_cut), float(high_cut))
 
-    total_tier, total_cuts = tercile_tiers(hex_gdf_wgs["total_count"].values)
-    violent_tier, violent_cuts = tercile_tiers(hex_gdf_wgs["violent_count"].values)
-    nonviolent_tier, nonviolent_cuts = tercile_tiers(hex_gdf_wgs["nonviolent_count"].values)
+    total_tier, total_cuts = crime_share_tiers(hex_gdf_wgs["total_count"].values)
+    violent_tier, violent_cuts = crime_share_tiers(hex_gdf_wgs["violent_count"].values)
+    nonviolent_tier, nonviolent_cuts = crime_share_tiers(hex_gdf_wgs["nonviolent_count"].values)
     hex_gdf_wgs["crime_tier_total"] = total_tier
     hex_gdf_wgs["crime_tier_violent"] = violent_tier
     hex_gdf_wgs["crime_tier_nonviolent"] = nonviolent_tier
@@ -1557,7 +1555,8 @@ def build_heat_crime_hex_grid_for_web(
         "note": (
             "Heat-Vulnerability Index (0-100) = percentile rank of mean Landsat "
             "surface temperature (clear 30 m pixels) across Philly hexes. 0 = coolest area in Philly, "
-            "100 = hottest. Bivariate class = heat_tier*3 + crime_tier (0-8)."
+            "100 = hottest. Heat tiers are thirds of hexes. High crime = busiest hexes holding 50% of "
+            "incidents; mid = next 30%; low = the rest. Bivariate class = heat_tier*3 + crime_tier (0-8)."
         ),
     }
     meta_path = os.path.join(WEB_DIR, "heat_crime_hexes_meta.json")

@@ -18,7 +18,13 @@ Bivariate spatial analysis combining Landsat 8 land-surface temperature with
 ## Main result
 
 The hottest third of Philadelphia had 68% of the mapped 2025 incidents and the coolest third had 5%
-(Spearman ρ = 0.77, 968 hexes). This is an association, not evidence that heat causes crime.
+(Spearman ρ = 0.77, 968 hexes). Half of all incidents fell in 147 hexes (15% of the city), and 127 of
+those were also in the hottest third. This is an association, not evidence that heat causes crime.
+
+## How the map groups are set
+
+* **Heat:** three equal groups of hexes by surface temperature.
+* **Crime:** high = the busiest hexes that together hold 50% of incidents, mid = the next 30%, low = the rest.
 
 ## December 2026 revision
 

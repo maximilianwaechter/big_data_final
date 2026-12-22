@@ -734,6 +734,12 @@
       font-size: 0.7rem;
     }
 
+    /* Phones: keep the info box below the crime buttons */
+    @media (max-width: 700px) {
+      #heatStatus { top: 62px !important; left: 56px !important; right: 12px !important; max-width: none !important; }
+      .hex-popup-open #heatStatus { display: none; }
+    }
+
     /* Police station marker */
     .station-marker {
       width: 22px;
@@ -887,7 +893,7 @@
         <div class="map-toolbar">
           <div>
             <h2 id="mapTitle">Comparison</h2>
-            <p id="mapSubtitle">Darkest purple: top third for both heat and reported crime.</p>
+            <p id="mapSubtitle">Darkest purple: the hottest third of the city, where crime is also high.</p>
           </div>
         </div>
 
@@ -1557,10 +1563,13 @@
         districtInfo.innerHTML = `
           <div class="compare-shell">
             <div class="compare-note">
-              Each hex (about 0.4 km&sup2;) is shaded by where it falls in two terciles: a relative
+              Each hex (about 0.4 km&sup2;) is shaded by two things: a relative
               <strong>Heat Vulnerability Index</strong> (0&ndash;100, percentile rank of mean Landsat surface
-              temperature across all Philly hexes &mdash; higher = more concrete / less canopy / hotter)
-              and the <strong>${modeWord.toLowerCase()}</strong> count for 2025. Click any hex to see its raw values.
+              temperature on ${landsatDateLabel() || "the image date"} across all Philly hexes &mdash; higher = more concrete / less canopy / hotter)
+              and the <strong>${modeWord.toLowerCase()}</strong> count for 2025. Click any hex to see its numbers.<br><br>
+              <strong>Heat</strong> is split into thirds. <strong>High crime</strong> means the busiest hexes that together
+              hold half of ${crimeMode === "total" ? "all" : crimeMode} incidents (${crimeTierRange(2)}). <strong>Mid</strong> is the next 30%
+              (${crimeTierRange(1)}), and <strong>low</strong> is the rest.
             </div>
             <div class="compare-table">
               <div class="compare-row header">
@@ -1592,8 +1601,7 @@
       districtInfo.innerHTML = `
         <div class="compare-shell">
           <div class="compare-note">
-            Selected hex (about 0.4 km&sup2;). Heat tier from the Heat Vulnerability Index; crime tier from terciles of
-            the active crime category. Swatch shows the bivariate cell color used on the map.
+            Selected hex (about 0.4 km&sup2;). Heat tier from the Heat Vulnerability Index; crime tier from how busy it is for the selected crime type. Swatch shows the bivariate cell color used on the map.
           </div>
           <div class="compare-table">
             <div class="compare-row header">
@@ -1611,8 +1619,8 @@
             <div class="compare-row">
               <div class="compare-cell compare-metric">Mean surface temp</div>
               <div class="compare-cell compare-value left">${info.tempF != null ? Number(info.tempF).toFixed(1) + " °F" : "N/A"}</div>
-              <div class="compare-cell">Landsat ST_B10</div>
-              <div class="compare-cell">raw</div>
+              <div class="compare-cell">Landsat 8, band ST_B10</div>
+              <div class="compare-cell">${landsatDateLabel()}</div>
             </div>
             <div class="compare-row">
               <div class="compare-cell compare-metric">${modeLabel}</div>
@@ -1639,7 +1647,7 @@
 
     function buildHeatCrimeLegendHtml() {
       const sourceTag = hexMeta && hexMeta.heat_source === "landsat_st_b10"
-        ? '<span class="heat-source-tag real">Landsat 8 Collection 2 Level-2, band ST_B10</span>'
+        ? `<span class="heat-source-tag real">Landsat 8: ${landsatDateLabel()}</span>`
         : '<span class="heat-source-tag proxy">Estimated heat, not measured</span>';
       const tempRange = heatBoundsMeta
         ? `${Number(heatBoundsMeta.temp_min_f).toFixed(1)}\u2013${Number(heatBoundsMeta.temp_max_f).toFixed(1)} \u00b0F`
@@ -1854,7 +1862,7 @@
 
     function setHeatStatus(text, sourceTag) {
       const tag = sourceTag
-        ? `<span class="heat-source-tag ${sourceTag === "landsat_st_b10" ? "real" : "proxy"}">${sourceTag === "landsat_st_b10" ? "Landsat 8 Collection 2 Level-2, band ST_B10" : "Estimated heat, not measured"}</span>`
+        ? `<span class="heat-source-tag ${sourceTag === "landsat_st_b10" ? "real" : "proxy"}">${sourceTag === "landsat_st_b10" ? `Landsat 8 image: ${landsatDateLabel()}` : "Estimated heat, not measured"}</span>`
         : "";
       heatStatus.innerHTML = `<strong>Heat Vulnerability &times; Crime</strong>${text}${tag ? `<br>${tag}` : ""}`;
     }
@@ -1920,6 +1928,54 @@
       heatCrimeStats.hexCount = hexFeatures.length;
     }
 
+    // "2025-07-04" -> "July 4, 2025"
+    function landsatDateLabel() {
+      if (!hexMeta || !hexMeta.heat_date) return "";
+      return new Date(hexMeta.heat_date + "T12:00:00").toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+    }
+
+    // Whole-number share of the city's hexes with a lower value than this one.
+    function shareBelow(field, value) {
+      const below = hexFeatures.filter(f => Number(f.properties[field]) < value).length;
+      return Math.round((below / hexFeatures.length) * 100);
+    }
+
+    function crimeTierRange(tier) {
+      const cuts = hexMeta && hexMeta[`crime_tier_cuts_${crimeMode}`];
+      if (!cuts) return "";
+      const [a, b] = cuts; // a hex at or above a cut belongs to the higher tier
+      return tier === 0 ? `fewer than ${a}` : tier === 1 ? `${a}\u2013${b - 1}` : `${b} or more`;
+    }
+
+    function buildHexPopup(feat) {
+      const p = feat.properties || {};
+      const ht = p.heat_tier | 0;
+      const ct = crimeTierForFeature(feat);
+      const count = crimeCountForFeature(feat);
+      const field = crimeMode === "violent" ? "violent_count" : crimeMode === "nonviolent" ? "nonviolent_count" : "total_count";
+      const word = crimeMode === "violent" ? "violent incidents" : crimeMode === "nonviolent" ? "nonviolent incidents" : "incidents";
+      const row = (k, v) => `<tr><td style="padding:2px 12px 2px 0; color:#57606a;">${k}</td><td style="padding:2px 0; text-align:right; font-weight:600;">${v}</td></tr>`;
+      return `
+        <div style="min-width:210px; font-size:0.8rem; line-height:1.4;">
+          <div style="display:flex; align-items:center; gap:7px; font-weight:700; font-size:0.92rem; margin-bottom:5px;">
+            <span style="width:14px; height:14px; border:1px solid #888; background:${bivariateColor(ht, ct, count > 0)};"></span>
+            ${["Cool", "Warm", "Hot"][ht]}, ${["low", "mid", "high"][ct]} crime
+          </div>
+          <table style="border-collapse:collapse; width:100%;">
+            ${row("Surface temperature", `${Number(p.mean_temp_f).toFixed(1)} \u00b0F`)}
+            ${row("Heat index (0\u2013100)", Number(p.heat_vuln_index).toFixed(0))}
+            ${row("All 2025 incidents", formatInteger(p.total_count | 0))}
+            ${row("Violent", formatInteger(p.violent_count | 0))}
+            ${row("Nonviolent", formatInteger(p.nonviolent_count | 0))}
+          </table>
+          <div style="margin-top:6px; color:#57606a; font-size:0.74rem;">
+            Hotter than ${shareBelow("mean_temp_f", Number(p.mean_temp_f))}% of the city's hexagons, with more ${word} than ${shareBelow(field, count)}%.<br>
+            ${["Low", "Mid", "High"][ct]} crime means ${crimeTierRange(ct)} ${word}.<br>
+            Landsat image: ${landsatDateLabel()}
+          </div>
+        </div>`;
+    }
+
     function drawHexLayer() {
       if (!heatCrimeMap) return;
       if (hexLayer) {
@@ -1930,7 +1986,10 @@
         style: styleHex,
         onEachFeature: (feat, layer) => {
           layer.on("mouseover", () => layer.setStyle({ weight: 2.0, color: "#000" }));
-          layer.on("mouseout", () => layer.setStyle({ weight: 0.4, color: "#1a1a1a" }));
+          layer.on("mouseout", () => { if (!layer.isPopupOpen()) layer.setStyle({ weight: 0.4, color: "#1a1a1a" }); });
+          layer.bindPopup(() => buildHexPopup(feat), { maxWidth: window.innerWidth < 700 ? 250 : 300, autoPanPaddingTopLeft: [12, window.innerWidth < 700 ? 70 : 130], autoPanPaddingBottomRight: [12, 12] });
+          layer.on("popupopen", () => { document.body.classList.add("hex-popup-open"); layer.setStyle({ weight: 2.5, color: "#000" }); layer.bringToFront(); });
+          layer.on("popupclose", () => { document.body.classList.remove("hex-popup-open"); layer.setStyle({ weight: 0.4, color: "#1a1a1a" }); });
           layer.on("click", () => {
             const p = feat.properties || {};
             updateHeatCrimePanel({
@@ -1959,6 +2018,7 @@
 
     function setCrimeMode(mode) {
       crimeMode = mode;
+      if (heatCrimeMap) heatCrimeMap.closePopup();
       const buttons = document.querySelectorAll("#crimeModeToggle .mode-btn");
       buttons.forEach(btn => btn.classList.toggle("active", btn.dataset.mode === mode));
       refreshForMode();
@@ -2082,12 +2142,12 @@
     async function activateHeatCrimeTab() {
       document.getElementById("sidebarTitle").textContent = "Heat and crime";
       document.getElementById("sidebarDescription").textContent = "Click any hexagon to see its temperature and 2025 incident counts.";
-      mapSubtitle.textContent = "Darkest purple: top third for both heat and reported crime.";
+      mapSubtitle.textContent = "Darkest purple: the hottest third of the city, where crime is also high.";
       hideAllLegends();
       hideAllMapContainers();
       heatCrimeTabContainer.style.display = "block";
       mapTitle.textContent = "Heat Vulnerability \u00d7 Crime";
-      activeMetricLabel.textContent = "Hex grid: Heat Vulnerability Index (Landsat tercile) \u00d7 2025 crime tercile.";
+      activeMetricLabel.textContent = "Hex grid: Heat Vulnerability Index (thirds) \u00d7 2025 crime (share of incidents).";
       featureCount.textContent = "";
       updateHeatCrimePanel(null);
 
