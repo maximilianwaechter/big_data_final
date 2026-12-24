@@ -42,7 +42,7 @@ These results replace the earlier version.
 👉 **<https://maximilianwaechter.github.io/big_data_final/>**  
 
 Two tabs: a bivariate **Heat × Crime** view (red = hot, blue = high-crime, purple = both)
-and a side-by-side **Police district comparison**. Click any of the 20 PPD station markers for
+and **Complaints and crime by area**, which compares police districts and Police Service Areas side by side. Click any of the 20 PPD station markers for
 captain, division, address, phone, and email.
 
 ## Reproducing the notebook

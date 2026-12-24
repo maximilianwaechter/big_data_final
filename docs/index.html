@@ -566,14 +566,6 @@
       font-size: 0.82rem;
     }
 
-    .legend-ramp {
-      width: 100%;
-      height: 12px;
-      border-radius: 999px;
-      border: 1px solid rgba(0,0,0,0.08);
-      margin: 0.35rem 0 0.25rem;
-    }
-
     .legend-row {
       display: flex;
       align-items: center;
@@ -587,6 +579,25 @@
       border-radius: 3px;
       border: 1px solid rgba(0,0,0,0.15);
       flex: 0 0 12px;
+    }
+
+    .legend-key {
+      display: grid;
+      grid-template-columns: 16px auto;
+      gap: 3px 8px;
+      align-items: center;
+    }
+
+    .legend-key span:nth-child(odd) {
+      width: 16px;
+      height: 12px;
+      border-radius: 3px;
+      box-shadow: inset 0 0 0 1px rgba(0,0,0,0.18);
+    }
+
+    .legend-sub {
+      margin: -0.3rem 0 0.45rem;
+      color: var(--muted);
     }
 
     .legend-minmax {
@@ -734,6 +745,17 @@
       font-size: 0.7rem;
     }
 
+    .hex-popup { min-width: 205px; font-size: 0.8rem; line-height: 1.4; }
+    .hex-popup-title { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 0.92rem; margin-bottom: 5px; }
+    .hex-popup-title span { width: 14px; height: 14px; border: 1px solid #888; }
+    .hex-popup table { border-collapse: collapse; width: 100%; }
+    .hex-popup th, .hex-popup td { padding: 2px 0 2px 12px; text-align: right; font-weight: 400; color: #57606a; white-space: nowrap; }
+    .hex-popup th { font-size: 0.72rem; }
+    .hex-popup td:first-child { padding-left: 0; text-align: left; }
+    .hex-popup td:nth-child(2) { font-weight: 600; color: var(--text); }
+    .hex-popup tr.active td { font-weight: 700; color: var(--text); }
+    .hex-popup-note { margin-top: 6px; color: #57606a; font-size: 0.76rem; }
+
     /* Phones: keep the info box below the crime buttons */
     @media (max-width: 700px) {
       #heatStatus { top: 62px !important; left: 56px !important; right: 12px !important; max-width: none !important; }
@@ -841,6 +863,30 @@
         font-size: 0.8rem;
       }
     }
+    /* Small screens: stack the two maps at full size */
+    @media (max-width: 1100px) {
+      .map-area.comparing { height: auto; max-height: none; }
+      .comparing .comparison-layout,
+      .comparing .comparison-side { height: auto; min-height: 0; }
+      .comparing .comparison-side { grid-template-rows: auto auto; }
+      .comparing .comparison-side > div:last-child { height: auto !important; }
+      .comparing #comparisonMapLeft,
+      .comparing #comparisonMapRight { height: 460px; }
+    }
+
+    /* Phones: put each key under its map instead of on top of it */
+    @media (max-width: 720px) {
+      .comparing #comparisonMapLeft,
+      .comparing #comparisonMapRight { height: 340px; }
+      .comparing .map-legend {
+        position: static;
+        border: none;
+        border-radius: 0;
+        box-shadow: none;
+        padding: 0.8rem 1rem;
+      }
+      .comparing .legend-key { grid-template-columns: 16px 1fr 16px 1fr; }
+    }
   </style>
 </head>
 <body>
@@ -850,7 +896,7 @@
         <span class="eyebrow">Big Data Final Project</span>
         <h1>Heat and Crime in Philadelphia</h1>
         <p class="subtitle">
-          See where the hottest ground and the most reported crime overlap, then compare police districts side by side.
+          See where the hottest ground and the most reported crime overlap, then compare complaints and crime across police districts and service areas.
         </p>
       </div>
     </header>
@@ -858,7 +904,7 @@
     <section class="controls">
       <div class="tabs" id="tabs">
         <button class="tab-btn active" data-tab="heatcrime">Heat × Crime</button>
-        <button class="tab-btn" data-tab="comparison">Police district comparison</button>
+        <button class="tab-btn" data-tab="comparison">Complaints and crime by area</button>
       </div>
     </section>
 
@@ -884,7 +930,7 @@
 
         <div class="district-info" id="districtInfo">
           <div class="district-empty">
-            Click one feature on the left map, then one on the right map. The panel will show both selections side by side and compute the difference as second click minus first click. Leaflet GeoJSON feature click events are well-suited for this kind of comparison state. [web:505][web:506]
+            Click an area on the left map, then one on the right map. The table will show both, with the difference as <strong>right minus left</strong>.
           </div>
         </div>
       </aside>
@@ -905,7 +951,7 @@
                   <label for="leftGeography">Left geography</label>
                   <select id="leftGeography">
                     <option value="district">Police District</option>
-                    <option value="psa">PSA</option>
+                    <option value="psa">Police Service Area (PSA)</option>
                   </select>
                 </div>
                 <div class="control-block">
@@ -925,7 +971,7 @@
                   <label for="rightGeography">Right geography</label>
                   <select id="rightGeography">
                     <option value="district">Police District</option>
-                    <option value="psa">PSA</option>
+                    <option value="psa">Police Service Area (PSA)</option>
                   </select>
                 </div>
                 <div class="control-block">
@@ -977,7 +1023,7 @@
       },
       psa: {
         url: "./psa_results.geojson",
-        label: "PSA",
+        label: "Police Service Area",
         idField: "psa_id",
         fallbackIdField: "psa_id"
       }
@@ -1106,6 +1152,7 @@
     const comparisonContainer = document.getElementById("comparisonContainer");
     const heatCrimeTabContainer = document.getElementById("heatCrimeTabContainer");
     const heatCrimeLegend = document.getElementById("heatCrimeLegend");
+    const mapArea = document.getElementById("mapArea");
     const heatStatus = document.getElementById("heatStatus");
     const leftLegend = document.getElementById("leftLegend");
     const rightLegend = document.getElementById("rightLegend");
@@ -1310,15 +1357,11 @@
     function buildPopup(props, field, fieldLabel, geography) {
       const isDistrict = geography === "district";
       const complaintField = geography === "psa" ? "complaint_rate_per_1000" : "overall_rate_per_1000";
-      const displayVal = field.includes("count") || field.includes("complaints") || (field.includes("crime") && !field.includes("rate") && !field.includes("share"))
-        ? formatInteger(props[field])
-        : formatValue(props[field]);
 
       return `
         <div>
           <div class="popup-title">${getFeatureName(props, geography)}</div>
           <div class="popup-grid">
-            <div><strong>${fieldLabel}:</strong> ${displayVal}</div>
             <div><strong>Total complaints:</strong> ${formatInteger(props.total_complaints ?? props.complaints_alloc)}</div>
             <div><strong>Total population:</strong> ${formatInteger(props.total_population ?? props.pop_alloc)}</div>
             <div><strong>Complaint rate:</strong> ${formatValue(props[complaintField])}</div>
@@ -1364,7 +1407,7 @@
       if (!leftSel || !rightSel) {
         districtInfo.innerHTML = `
           <div class="district-empty">
-            Click one feature on the left comparison map and one feature on the right comparison map. The comparison panel will then show both selections side by side and compute the difference as <strong>second clicked minus first clicked</strong>. Leaflet supports feature-level click handlers on GeoJSON layers, which makes this a reliable comparison pattern. 
+            Click an area on the left map, then one on the right map. The table will show both, with the difference as <strong>right minus left</strong>.
           </div>
         `;
         return;
@@ -1440,7 +1483,7 @@
             <div class="compare-head diff">
               <div class="compare-kicker">Difference</div>
               <div class="compare-title">${clickOrderText}</div>
-              <div class="compare-sub">Second selection minus first selection; green is positive and red is negative.</div>
+              <div class="compare-sub">Right minus left. Green is higher, red is lower.</div>
             </div>
           </div>
 
@@ -1588,58 +1631,41 @@
         return;
       }
 
-      // Click info: a single hex
-      const heatLabel = ["Cool", "Warm", "Hot"][info.heatTier] || "?";
-      const crimeLabel = ["Low", "Mid", "High"][info.crimeTier] || "?";
-      const swatch = bivariateColor(info.heatTier, info.crimeTier, info.totalCount > 0);
-      const modeLabel = crimeMode === "violent" ? "Violent count"
-                      : crimeMode === "nonviolent" ? "Nonviolent count"
-                      : "Total count";
-      const modeValue = crimeMode === "violent" ? info.violentCount
-                      : crimeMode === "nonviolent" ? info.nonviolentCount
-                      : info.totalCount;
+      // Click info: a single hex, next to the rest of the city
+      const feat = info.feature;
+      const p = feat.properties;
+      const c = hexContext(feat);
+      const ht = p.heat_tier | 0;
+      const ct = crimeTierForFeature(feat);
+      const rows = HEX_ROWS.map(r => `
+            <div class="compare-row">
+              <div class="compare-cell compare-metric">${r.label}</div>
+              <div class="compare-cell compare-value left">${r.fmt(p[r.field])}</div>
+              <div class="compare-cell">${r.fmt(hexAverage(r.field))}</div>
+              <div class="compare-cell">${shareBelow(r.field, Number(p[r.field]))}% of hexes</div>
+            </div>`).join("");
       districtInfo.innerHTML = `
         <div class="compare-shell">
           <div class="compare-note">
-            Selected hex (about 0.4 km&sup2;). Heat tier from the Heat Vulnerability Index; crime tier from how busy it is for the selected crime type. Swatch shows the bivariate cell color used on the map.
+            <span style="display:inline-block; width:14px; height:14px; margin-right:6px; vertical-align:-2px; border:1px solid #888; background:${bivariateColor(ht, ct, c.count > 0)};"></span>
+            <strong>${["Cool", "Warm", "Hot"][ht]}, ${["low", "mid", "high"][ct]} crime</strong><br>
+            ${["Low", "Mid", "High"][ct]} crime means ${crimeTierRange(ct)} ${c.word} in a hex. Heat index: ${Number(p.heat_vuln_index).toFixed(0)} of 100.
           </div>
           <div class="compare-table">
             <div class="compare-row header">
               <div class="compare-cell">Metric</div>
-              <div class="compare-cell">Value</div>
-              <div class="compare-cell">Tier</div>
-              <div class="compare-cell">Color</div>
+              <div class="compare-cell">This hex</div>
+              <div class="compare-cell">City average</div>
+              <div class="compare-cell">Higher than</div>
             </div>
-            <div class="compare-row">
-              <div class="compare-cell compare-metric">Heat Vulnerability Index</div>
-              <div class="compare-cell compare-value left">${info.hvi != null ? Number(info.hvi).toFixed(0) : "N/A"}<span style="color:var(--muted); font-weight:400;"> /100</span></div>
-              <div class="compare-cell">${heatLabel}</div>
-              <div class="compare-cell" style="background:${swatch};"></div>
-            </div>
-            <div class="compare-row">
-              <div class="compare-cell compare-metric">Mean surface temp</div>
-              <div class="compare-cell compare-value left">${info.tempF != null ? Number(info.tempF).toFixed(1) + " °F" : "N/A"}</div>
-              <div class="compare-cell">Landsat 8, band ST_B10</div>
-              <div class="compare-cell">${landsatDateLabel()}</div>
-            </div>
-            <div class="compare-row">
-              <div class="compare-cell compare-metric">${modeLabel}</div>
-              <div class="compare-cell compare-value left">${formatInteger(modeValue)}</div>
-              <div class="compare-cell">${crimeLabel}</div>
-              <div class="compare-cell">2025 incidents</div>
-            </div>
-            <div class="compare-row">
-              <div class="compare-cell compare-metric">Violent / Nonviolent</div>
-              <div class="compare-cell compare-value left">${formatInteger(info.violentCount)} / ${formatInteger(info.nonviolentCount)}</div>
-              <div class="compare-cell">PPD 2025</div>
-              <div class="compare-cell">total ${formatInteger(info.totalCount)}</div>
-            </div>
-            <div class="compare-row">
-              <div class="compare-cell compare-metric">Hex ID</div>
-              <div class="compare-cell compare-value left">#${info.hexId}</div>
-              <div class="compare-cell">about 0.4 km²</div>
-              <div class="compare-cell">EPSG:4326</div>
-            </div>
+            ${rows}
+          </div>
+          <div class="compare-note" style="margin-top:0.7rem;">
+            <strong>${timesAverageText(c)}</strong><br>
+            ${c.count > 0 ? `Ranks <strong>${formatInteger(c.rank)}</strong> of ${formatInteger(hexFeatures.length)} for ${c.word} (1 is the most).<br>` : ""}
+            ${c.nearCount ? `The ${c.nearCount} hexes next to it average <strong>${formatInteger(c.nearAverage)}</strong>.<br>` : ""}
+            The middle hex in the city has <strong>${formatInteger(c.median)}</strong>. A few very busy hexes pull the average up.<br>
+            Crime is from 2025. Temperature is from ${landsatDateLabel()}.
           </div>
         </div>
       `;
@@ -1685,14 +1711,32 @@
         .join("");
     }
 
-    function buildRampLegendHtml(title, min, max, rampCss) {
+    function isCountField(field) {
+      return !/rate|share|ratio/.test(field);
+    }
+
+    // One swatch per map color, labelled with the lowest and highest value drawn in it.
+    function buildClassLegendHtml(field, geography, stats) {
+      const fmt = v => isCountField(field) ? formatInteger(v) : formatValue(v);
+      const groups = new Map();
+      dataStore[geography].features
+        .map(f => f.properties[field])
+        .filter(v => v !== null && v !== undefined && v !== "" && !Number.isNaN(Number(v)))
+        .map(Number)
+        .sort((a, b) => a - b)
+        .forEach(v => {
+          const color = getColor(v, stats.breaks);
+          if (!groups.has(color)) groups.set(color, [v, v]);
+          groups.get(color)[1] = v;
+        });
+      const rows = [...groups].map(([color, [lo, hi]]) =>
+        `<span style="background:${color};"></span><span>${fmt(lo) === fmt(hi) ? fmt(lo) : `${fmt(lo)}\u2013${fmt(hi)}`}</span>`
+      ).join("");
+      const unit = field.includes("rate") ? ", per 1,000 residents" : "";
       return `
-        <h4>${title}</h4>
-        <div class="legend-ramp" style="background:${rampCss};"></div>
-        <div class="legend-minmax">
-          <span>${min === null ? "N/A" : Number(min).toFixed(2)}</span>
-          <span>${max === null ? "N/A" : Number(max).toFixed(2)}</span>
-        </div>
+        <h4>${metricFieldLabels[field]}</h4>
+        <div class="legend-sub">${datasets[geography].label}s${unit}</div>
+        <div class="legend-key">${rows}</div>
       `;
     }
 
@@ -1803,6 +1847,14 @@
         }
       }).addTo(targetMap);
 
+      if (sideName === "left") {
+        leftLayer = window[layerVarName];
+        leftSelectedLeafletLayer = null;
+      } else {
+        rightLayer = window[layerVarName];
+        rightSelectedLeafletLayer = null;
+      }
+
       if (window[layerVarName].getBounds && window[layerVarName].getBounds().isValid()) {
         targetMap.fitBounds(window[layerVarName].getBounds(), { padding: [18, 18] });
       }
@@ -1843,20 +1895,21 @@
       const leftStats = drawGeoJsonMap(comparisonMapLeft, "left", dataStore[leftGeo], leftGeo, leftMetric);
       const rightStats = drawGeoJsonMap(comparisonMapRight, "right", dataStore[rightGeo], rightGeo, rightMetric);
 
-      sidebarTitle.textContent = "Comparison View";
-      sidebarDescription.textContent = "Click one feature on the left map and one feature on the right map to compare all available stats in a side-by-side table.";
-      mapTitle.textContent = "Comparison";
+      sidebarTitle.textContent = "Compare two areas";
+      sidebarDescription.textContent = "Click an area on each map to see their numbers side by side.";
+      mapTitle.textContent = "Complaints and crime by area";
       mapSubtitle.textContent = "Complaints cover January 2021 to May 2026. Crime covers 2025. Pick an area type and a measure for each map.";
-      activeMetricLabel.textContent = "Comparison";
+      activeMetricLabel.textContent = "Side by side";
       featureCount.textContent = `${dataStore[leftGeo].features.length} / ${dataStore[rightGeo].features.length}`;
 
-      showLegend(leftLegend, buildRampLegendHtml(`${metricFieldLabels[leftMetric]} · ${datasets[leftGeo].label}`, leftStats.min, leftStats.max, "linear-gradient(90deg, #fff7bc 0%, #fec44f 50%, #d95f0e 100%)"));
-      showLegend(rightLegend, buildRampLegendHtml(`${metricFieldLabels[rightMetric]} · ${datasets[rightGeo].label}`, rightStats.min, rightStats.max, "linear-gradient(90deg, #fff7bc 0%, #fec44f 50%, #d95f0e 100%)"));
+      showLegend(leftLegend, buildClassLegendHtml(leftMetric, leftGeo, leftStats));
+      showLegend(rightLegend, buildClassLegendHtml(rightMetric, rightGeo, rightStats));
     }
 
 
     function hideAllMapContainers() {
       comparisonContainer.style.display = "none";
+      mapArea.classList.remove("comparing");
       heatCrimeTabContainer.style.display = "none";
     }
 
@@ -1947,30 +2000,86 @@
       return tier === 0 ? `fewer than ${a}` : tier === 1 ? `${a}\u2013${b - 1}` : `${b} or more`;
     }
 
+    const HEX_ROWS = [
+      { field: "mean_temp_f", label: "Surface temperature", short: "Temperature", fmt: v => `${Number(v).toFixed(1)} \u00b0F` },
+      { field: "total_count", label: "All incidents", short: "All incidents", fmt: formatInteger },
+      { field: "violent_count", label: "Violent", short: "Violent", fmt: formatInteger },
+      { field: "nonviolent_count", label: "Nonviolent", short: "Nonviolent", fmt: formatInteger },
+    ];
+
+    function hexAverage(field, features = hexFeatures) {
+      return features.reduce((sum, f) => sum + Number(f.properties[field]), 0) / features.length;
+    }
+
+    function hexMedian(field) {
+      const v = hexFeatures.map(f => Number(f.properties[field])).sort((a, b) => a - b);
+      const m = v.length >> 1;
+      return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+    }
+
+    // Center of a hex in Web Mercator meters, where the grid is regular.
+    function hexCenter(f) {
+      const ring = f.geometry.coordinates[0].slice(0, 6).map(([lng, lat]) => L.CRS.EPSG3857.project(L.latLng(lat, lng)));
+      return [ring.reduce((t, q) => t + q.x, 0) / 6, ring.reduce((t, q) => t + q.y, 0) / 6];
+    }
+
+    // The (up to six) hexes that share an edge with this one.
+    function hexNeighbors(feat) {
+      const reach = ((hexMeta && hexMeta.hex_size_m) || 500) * Math.sqrt(3) * 1.2;
+      const [x, y] = hexCenter(feat);
+      return hexFeatures.filter(f => {
+        if (f === feat) return false;
+        const [a, b] = hexCenter(f);
+        return Math.hypot(a - x, b - y) < reach;
+      });
+    }
+
+    // Shared by the popup and the side panel so both always agree.
+    function hexContext(feat) {
+      const field = crimeMode === "violent" ? "violent_count" : crimeMode === "nonviolent" ? "nonviolent_count" : "total_count";
+      const word = crimeMode === "violent" ? "violent incidents" : crimeMode === "nonviolent" ? "nonviolent incidents" : "incidents";
+      const count = Number(feat.properties[field]);
+      const near = hexNeighbors(feat);
+      return {
+        field, word, count,
+        average: hexAverage(field),
+        median: hexMedian(field),
+        rank: hexFeatures.filter(f => Number(f.properties[field]) > count).length + 1,
+        nearCount: near.length,
+        nearAverage: near.length ? hexAverage(field, near) : null,
+      };
+    }
+
+    function timesAverageText(c) {
+      if (c.count === 0) return `No ${c.word} were mapped here in 2025.`;
+      const t = c.count / c.average;
+      if (t >= 0.95 && t <= 1.05) return "About the same as the city average.";
+      return t > 1 ? `${t.toFixed(1)} times the city average.` : `${t < 0.01 ? "Under 1" : Math.round(t * 100)}% of the city average.`;
+    }
+
     function buildHexPopup(feat) {
       const p = feat.properties || {};
       const ht = p.heat_tier | 0;
       const ct = crimeTierForFeature(feat);
-      const count = crimeCountForFeature(feat);
-      const field = crimeMode === "violent" ? "violent_count" : crimeMode === "nonviolent" ? "nonviolent_count" : "total_count";
-      const word = crimeMode === "violent" ? "violent incidents" : crimeMode === "nonviolent" ? "nonviolent incidents" : "incidents";
-      const row = (k, v) => `<tr><td style="padding:2px 12px 2px 0; color:#57606a;">${k}</td><td style="padding:2px 0; text-align:right; font-weight:600;">${v}</td></tr>`;
+      const c = hexContext(feat);
+      const rows = HEX_ROWS.map(r => `
+        <tr${r.field === c.field ? ' class="active"' : ""}>
+          <td>${r.short}</td><td>${r.fmt(p[r.field])}</td><td>${r.fmt(hexAverage(r.field))}</td>
+        </tr>`).join("");
       return `
-        <div style="min-width:210px; font-size:0.8rem; line-height:1.4;">
-          <div style="display:flex; align-items:center; gap:7px; font-weight:700; font-size:0.92rem; margin-bottom:5px;">
-            <span style="width:14px; height:14px; border:1px solid #888; background:${bivariateColor(ht, ct, count > 0)};"></span>
+        <div class="hex-popup">
+          <div class="hex-popup-title">
+            <span style="background:${bivariateColor(ht, ct, c.count > 0)};"></span>
             ${["Cool", "Warm", "Hot"][ht]}, ${["low", "mid", "high"][ct]} crime
           </div>
-          <table style="border-collapse:collapse; width:100%;">
-            ${row("Surface temperature", `${Number(p.mean_temp_f).toFixed(1)} \u00b0F`)}
-            ${row("Heat index (0\u2013100)", Number(p.heat_vuln_index).toFixed(0))}
-            ${row("All 2025 incidents", formatInteger(p.total_count | 0))}
-            ${row("Violent", formatInteger(p.violent_count | 0))}
-            ${row("Nonviolent", formatInteger(p.nonviolent_count | 0))}
+          <table>
+            <tr><th></th><th>This hex</th><th>City avg.</th></tr>
+            ${rows}
           </table>
-          <div style="margin-top:6px; color:#57606a; font-size:0.74rem;">
-            Hotter than ${shareBelow("mean_temp_f", Number(p.mean_temp_f))}% of the city's hexagons, with more ${word} than ${shareBelow(field, count)}%.<br>
-            ${["Low", "Mid", "High"][ct]} crime means ${crimeTierRange(ct)} ${word}.<br>
+          <div class="hex-popup-note">
+            <strong>${timesAverageText(c)}</strong><br>
+            ${c.count > 0 ? `Ranks ${formatInteger(c.rank)} of ${formatInteger(hexFeatures.length)} for ${c.word}.<br>` : ""}
+            ${c.nearCount ? `Hexes next to it average ${formatInteger(c.nearAverage)}.<br>` : ""}
             Landsat image: ${landsatDateLabel()}
           </div>
         </div>`;
@@ -1987,21 +2096,11 @@
         onEachFeature: (feat, layer) => {
           layer.on("mouseover", () => layer.setStyle({ weight: 2.0, color: "#000" }));
           layer.on("mouseout", () => { if (!layer.isPopupOpen()) layer.setStyle({ weight: 0.4, color: "#1a1a1a" }); });
-          layer.bindPopup(() => buildHexPopup(feat), { maxWidth: window.innerWidth < 700 ? 250 : 300, autoPanPaddingTopLeft: [12, window.innerWidth < 700 ? 70 : 130], autoPanPaddingBottomRight: [12, 12] });
+          layer.bindPopup(() => buildHexPopup(feat), { maxWidth: window.innerWidth < 700 ? 260 : 300, autoPanPaddingTopLeft: [12, window.innerWidth < 700 ? 70 : 130], autoPanPaddingBottomRight: [12, 12] });
           layer.on("popupopen", () => { document.body.classList.add("hex-popup-open"); layer.setStyle({ weight: 2.5, color: "#000" }); layer.bringToFront(); });
           layer.on("popupclose", () => { document.body.classList.remove("hex-popup-open"); layer.setStyle({ weight: 0.4, color: "#1a1a1a" }); });
           layer.on("click", () => {
-            const p = feat.properties || {};
-            updateHeatCrimePanel({
-              hexId: p.hex_id,
-              hvi: p.heat_vuln_index,
-              tempF: p.mean_temp_f,
-              heatTier: p.heat_tier | 0,
-              crimeTier: crimeTierForFeature(feat),
-              violentCount: p.violent_count | 0,
-              nonviolentCount: p.nonviolent_count | 0,
-              totalCount: p.total_count | 0,
-            });
+            updateHeatCrimePanel({ feature: feat });
           });
         },
       });
@@ -2190,6 +2289,7 @@
       hideAllLegends();
       hideAllMapContainers();
       comparisonContainer.style.display = "grid";
+      mapArea.classList.add("comparing");
       refreshComparisonMetricOptions();
       clearComparisonSelection();
       drawComparison();
